@@ -1,0 +1,23 @@
+# dépendances et fichiers produits
+node_modules/
+out/
+dist/
+
+# données locales (catalogue, profil, caches) et journaux
+.data-dev/
+*.log
+.dev-log.txt
+.prod-log.txt
+.sync-log.txt
+
+# captures et vidéos de travail
+captures/
+.shots/
+
+# réglages propres à ce PC (caches npm sur E:)
+.npmrc
+
+# secrets éventuels
+.env
+.env.*
+*.pem
