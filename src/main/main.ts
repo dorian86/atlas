@@ -852,7 +852,7 @@ app.whenReady().then(async () => {
   scheduleEnrichQueue(startHidden ? 120_000 : 20_000);
   startSync();
   watchArcadia();
-  initUpdater((u) => {
+  initUpdater(path.join(DATA.root, 'mises-a-jour'), (u) => {
     send('update:status', u);
     // fenêtre fermée (Atlas dans la zone de notification) : on prévient une fois par version
     if (u.state === 'ready' && !win && u.version && (getSettings() as any).updateNotified !== u.version) {

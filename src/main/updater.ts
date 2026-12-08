@@ -1,12 +1,24 @@
 // Mises à jour automatiques : Atlas consulte les versions publiées sur GitHub (dépôt public, sans clé),
 // télécharge la nouvelle version en arrière-plan puis l'installe au redémarrage ou à la fermeture.
 import { app } from 'electron';
-import { autoUpdater } from 'electron-updater';
+import { NsisUpdater, type AppUpdater } from 'electron-updater';
+import { ElectronAppAdapter } from 'electron-updater/out/ElectronAppAdapter';
 import type { UpdateStatus } from '../shared/types';
 
 let status: UpdateStatus = { state: app.isPackaged ? 'idle' : 'dev', current: app.getVersion() };
 let onChange: (s: UpdateStatus) => void = () => undefined;
 let checking: Promise<unknown> | null = null;
+let autoUpdater: AppUpdater;
+
+/** Les versions téléchargées vont dans le dossier de données d'Atlas, pas dans %LOCALAPPDATA% (disque système). */
+class DataDirAdapter extends ElectronAppAdapter {
+  constructor(private readonly cacheDir: string) {
+    super();
+  }
+  get baseCachePath() {
+    return this.cacheDir;
+  }
+}
 
 function set(patch: Partial<UpdateStatus>) {
   status = { ...status, ...patch };
@@ -18,9 +30,10 @@ export function updateStatus(): UpdateStatus {
 }
 
 /** Démarre la surveillance : vérification peu après le lancement puis toutes les 3 heures. */
-export function initUpdater(notify: (s: UpdateStatus) => void) {
+export function initUpdater(cacheDir: string, notify: (s: UpdateStatus) => void) {
   onChange = notify;
   if (!app.isPackaged) return; // pas de mise à jour pour l'instance de développement
+  autoUpdater = new NsisUpdater(undefined, new DataDirAdapter(cacheDir));
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true; // si l'on quitte Atlas, la version téléchargée s'installe en silence
   autoUpdater.logger = { info: () => undefined, warn: (m: unknown) => console.warn('[maj]', m), error: (m: unknown) => console.error('[maj]', m) } as any;
