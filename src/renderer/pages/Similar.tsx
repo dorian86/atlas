@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, X, GitCompareArrows, Search } from 'lucide-react';
 import { api } from '../lib/api';
-import { navigate, useStore } from '../lib/store';
+import { navigate, useStore, usePageState, useLoadEffect } from '../lib/store';
 import { img, cx, debounce, fmtYear } from '../lib/util';
 import { GameGrid, PageHead, Toggle, Empty } from '../components/ui';
 import type { GameCard, SearchFilters } from '../../shared/types';
@@ -59,20 +59,21 @@ export function GamePicker({ onPick, placeholder = 'Ajouter un jeu…', exclude 
 
 export function SimilarPage({ params }: { params: Record<string, any> }) {
   const catalogVersion = useStore((s) => s.catalogVersion);
-  const [seeds, setSeeds] = useState<GameCard[]>([]);
-  const [audace, setAudace] = useState(0.3);
-  const [excludeFranchise, setExcludeFranchise] = useState(true);
-  const [filters, setFilters] = useState<SearchFilters>({});
-  const [items, setItems] = useState<GameCard[]>([]);
-  const [total, setTotal] = useState(0);
+  // jeux choisis, réglages et résultats : retrouvés tels quels en revenant d'une fiche
+  const [seeds, setSeeds] = usePageState<GameCard[]>('seeds', []);
+  const [audace, setAudace] = usePageState('audace', 0.3);
+  const [excludeFranchise, setExcludeFranchise] = usePageState('excludeFranchise', true);
+  const [filters, setFilters] = usePageState<SearchFilters>('filters', {});
+  const [items, setItems] = usePageState<GameCard[]>('items', []);
+  const [total, setTotal] = usePageState('total', 0);
   const [loading, setLoading] = useState(false);
   const req = useRef(0);
 
-  useEffect(() => {
+  // jeux de départ passés par un lien (« Jeux similaires » d'une fiche) ; au retour, on garde ceux de l'utilisateur
+  useLoadEffect(() => {
     const ids = (params.ids as number[]) ?? [];
     if (ids.length) api.cards(ids).then(setSeeds);
-    else setSeeds([]);
-  }, [JSON.stringify(params.ids ?? [])]);
+  }, [JSON.stringify(params.ids ?? [])], 'seeds');
 
   const ids = seeds.map((s) => s.id);
   const run = useCallback(
@@ -90,7 +91,7 @@ export function SimilarPage({ params }: { params: Record<string, any> }) {
     [ids.join(','), audace, excludeFranchise, filters],
   );
   const debouncedRun = useRef(debounce((fn: () => void) => fn(), 250)).current;
-  useEffect(() => {
+  useLoadEffect(() => {
     debouncedRun(() => {
       setItems([]);
       run(0);

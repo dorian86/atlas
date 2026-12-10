@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Sparkles, Wand2, History, X, Info } from 'lucide-react';
 import { api } from '../lib/api';
-import { navigate, useStore } from '../lib/store';
+import { navigate, useStore, usePageState, useLoadEffect } from '../lib/store';
 import { GameGrid, Empty, PageHead } from '../components/ui';
 import type { GameCard, ParsedIntent, SortKey } from '../../shared/types';
 
@@ -30,18 +30,19 @@ const SORTS: { k: SortKey; l: string }[] = [
 
 export function SearchPage({ params }: { params: Record<string, any> }) {
   const q = (params.q as string) ?? '';
-  const [text, setText] = useState(q);
-  const [items, setItems] = useState<GameCard[]>([]);
-  const [total, setTotal] = useState(0);
-  const [intent, setIntent] = useState<ParsedIntent | null>(null);
-  const [mode, setMode] = useState<string>('');
+  // texte, tri et résultats : retrouvés tels quels en revenant d'une fiche
+  const [text, setText] = usePageState('text', q);
+  const [items, setItems] = usePageState<GameCard[]>('items', []);
+  const [total, setTotal] = usePageState('total', 0);
+  const [intent, setIntent] = usePageState<ParsedIntent | null>('intent', null);
+  const [mode, setMode] = usePageState<string>('mode', '');
   const [loading, setLoading] = useState(false);
-  const [sort, setSort] = useState<SortKey>('pertinence');
+  const [sort, setSort] = usePageState<SortKey>('sort', 'pertinence');
   const [recent, setRecent] = useState<string[]>([]);
   const catalogVersion = useStore((s) => s.catalogVersion);
   const reqId = useRef(0);
 
-  useEffect(() => setText(q), [q]);
+  useLoadEffect(() => setText(q), [q], 'text');
   useEffect(() => api.warmSearch(), []);
   useEffect(() => {
     if (!q) api.recentSearches().then(setRecent);
@@ -66,7 +67,7 @@ export function SearchPage({ params }: { params: Record<string, any> }) {
     [q, sort],
   );
 
-  useEffect(() => {
+  useLoadEffect(() => {
     setItems([]);
     run(0);
     if (q) api.logSearch(q);

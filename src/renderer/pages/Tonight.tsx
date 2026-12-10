@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { MoonStar, RefreshCw } from 'lucide-react';
 import { api } from '../lib/api';
 import { cx } from '../lib/util';
+import { usePageState } from '../lib/store';
 import { PageHead, GameGrid, Empty } from '../components/ui';
 import type { GameCard, TonightRequest } from '../../shared/types';
 
@@ -27,8 +28,9 @@ const TIMES = [
 ];
 
 export function TonightPage() {
-  const [r, setR] = useState<TonightRequest>({ mood: '', time: 'soiree', social: 'solo', energy: 'peu-importe', budget: 'peu-importe' });
-  const [res, setRes] = useState<GameCard[] | null>(null);
+  // réponses et suggestions : retrouvées en revenant d'une fiche
+  const [r, setR] = usePageState<TonightRequest>('request', { mood: '', time: 'soiree', social: 'solo', energy: 'peu-importe', budget: 'peu-importe' });
+  const [res, setRes] = usePageState<GameCard[] | null>('results', null);
   const [loading, setLoading] = useState(false);
   const go = async (req = r) => {
     if (!req.mood) return;

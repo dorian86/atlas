@@ -1,27 +1,27 @@
-import { useEffect, useState } from 'react';
+
 import { AnimatePresence, motion } from 'motion/react';
 import { EyeOff, Eye, Shuffle, ArrowRight, Bookmark } from 'lucide-react';
 import { api } from '../lib/api';
 import { img } from '../lib/util';
-import { openGame } from '../lib/store';
+import { openGame, usePageState, useLoadEffect } from '../lib/store';
 import { PageHead, Loader, Empty, Toggle, updateUser } from '../components/ui';
 import type { GameCard, TagRef } from '../../shared/types';
 
 type Blind = { id: number; pitch: string; tags: TagRef[]; era: string; price: string; reviewHint: string };
 
 export function BlindPage() {
-  const [b, setB] = useState<Blind | null | undefined>(undefined);
-  const [personal, setPersonal] = useState(true);
-  const [revealed, setRevealed] = useState<GameCard | null>(null);
+  // jeu mystère (et révélé) : retrouvé en revenant de sa fiche
+  const [b, setB] = usePageState<Blind | null | undefined>('blind', undefined);
+  const [personal, setPersonal] = usePageState('personal', true);
+  const [revealed, setRevealed] = usePageState<GameCard | null>('revealed', null);
   const next = async () => {
     setRevealed(null);
     setB(undefined);
     setB(await api.blind(personal));
   };
-  useEffect(() => {
+  useLoadEffect(() => {
     next();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personal]);
+  }, [personal], 'blind');
   const reveal = async () => {
     if (!b) return;
     const [g] = await api.cards([b.id]);

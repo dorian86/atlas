@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, useAnimationControls } from 'motion/react';
 import { Dices, ArrowRight, Bookmark } from 'lucide-react';
 import { api } from '../lib/api';
 import { img, cx } from '../lib/util';
-import { openGame } from '../lib/store';
+import { openGame, usePageState } from '../lib/store';
 import { PageHead, Toggle, updateUser } from '../components/ui';
 import type { GameCard, RouletteCriteria } from '../../shared/types';
 import { T } from '../../shared/taxonomy';
@@ -24,15 +24,23 @@ const GENRES: { l: string; t: number[] }[] = [
 const W = 420 + 18;
 
 export function RoulettePage() {
-  const [c, setC] = useState<RouletteCriteria>({ personalized: true, minReviewPct: 75 });
-  const [genres, setGenres] = useState<number[]>([]);
-  const [strip, setStrip] = useState<GameCard[]>([]);
-  const [winner, setWinner] = useState<GameCard | null>(null);
+  // critères et jeu tiré : retrouvés en revenant de sa fiche
+  const [c, setC] = usePageState<RouletteCriteria>('criteria', { personalized: true, minReviewPct: 75 });
+  const [genres, setGenres] = usePageState<number[]>('genres', []);
+  const [strip, setStrip] = usePageState<GameCard[]>('strip', []);
+  const [winner, setWinner] = usePageState<GameCard | null>('winner', null);
   const [spinning, setSpinning] = useState(false);
-  const [pool, setPool] = useState<number | null>(null);
-  const [empty, setEmpty] = useState(false);
+  const [pool, setPool] = usePageState<number | null>('pool', null);
+  const [empty, setEmpty] = usePageState('empty', false);
   const ctrl = useAnimationControls();
   const wheel = useRef<HTMLDivElement>(null);
+  /** position de la roue arrêtée sur le gagnant (le gagnant est le 4e en partant de la fin de la bande) */
+  const stopAt = (n: number) => (wheel.current?.clientWidth ?? 1000) / 2 - ((n - 4) * W + 210);
+  // au retour, la roue réapparaît arrêtée sur le jeu tiré
+  useEffect(() => {
+    if (winner && strip.length) ctrl.set({ x: stopAt(strip.length) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const spin = async () => {
     setSpinning(true);
@@ -48,10 +56,9 @@ export function RoulettePage() {
     }
     const items = [...r.strip, r.game, ...r.strip.slice(0, 3)];
     setStrip(items);
-    const target = r.strip.length;
     const center = (wheel.current?.clientWidth ?? 1000) / 2;
     await ctrl.set({ x: center - W / 2 });
-    await ctrl.start({ x: center - (target * W + 210), transition: { duration: 4.6, ease: [0.12, 0.8, 0.18, 1] } });
+    await ctrl.start({ x: stopAt(items.length), transition: { duration: 4.6, ease: [0.12, 0.8, 0.18, 1] } });
     setWinner(r.game);
     setSpinning(false);
   };

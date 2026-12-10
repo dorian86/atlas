@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, UserRound } from 'lucide-react';
 import { api } from '../lib/api';
-import { navigate, useStore } from '../lib/store';
+import { navigate, useStore, usePageState, useLoadEffect } from '../lib/store';
 import { img, cx } from '../lib/util';
 import { GameGrid, ICONS, PageHead, Empty, Loader } from '../components/ui';
 import type { CollectionInfo, GameCard } from '../../shared/types';
@@ -60,11 +60,13 @@ function CollTile({ c, k }: { c: CollectionInfo; k: number }) {
 export function CollectionPage({ params }: { params: Record<string, any> }) {
   const id = params.id as string;
   const catalogVersion = useStore((s) => s.catalogVersion);
-  const [info, setInfo] = useState<CollectionInfo | null>(null);
-  const [items, setItems] = useState<GameCard[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [personal, setPersonal] = useState(false);
+  // classement choisi et jeux chargés : retrouvés tels quels en revenant d'une fiche
+  const [info, setInfo] = usePageState<CollectionInfo | null>('info', null);
+  const [items, setItems] = usePageState<GameCard[]>('items', []);
+  const [total, setTotal] = usePageState('total', 0);
+  // en chargement dès l'arrivée, sauf si les jeux sont retrouvés
+  const [loading, setLoading] = useState(() => items.length === 0);
+  const [personal, setPersonal] = usePageState('personal', false);
   const req = useRef(0);
   const load = useCallback(
     async (offset: number) => {
@@ -79,7 +81,7 @@ export function CollectionPage({ params }: { params: Record<string, any> }) {
     },
     [id, personal],
   );
-  useEffect(() => {
+  useLoadEffect(() => {
     setItems([]);
     load(0);
   }, [load, catalogVersion]);

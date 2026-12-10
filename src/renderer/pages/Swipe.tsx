@@ -3,18 +3,20 @@ import { motion, useMotionValue, useTransform, AnimatePresence, animate } from '
 import { X, Heart, Bookmark, Info, Layers } from 'lucide-react';
 import { api } from '../lib/api';
 import { img, reviewLabel, releaseLabel, cx } from '../lib/util';
-import { openGame } from '../lib/store';
+import { openGame, usePageState, useLoadEffect } from '../lib/store';
 import { PageHead, updateUser, Loader, Empty } from '../components/ui';
 import type { GameCard } from '../../shared/types';
 
 type Verdict = 'like' | 'nope' | 'list';
 
 export function SwipePage() {
-  const [deck, setDeck] = useState<GameCard[]>([]);
-  const [count, setCount] = useState({ like: 0, nope: 0, list: 0 });
-  const [loading, setLoading] = useState(true);
+  // paquet en cours et compteurs : retrouvés en revenant d'une fiche
+  const [deck, setDeck] = usePageState<GameCard[]>('deck', []);
+  const [count, setCount] = usePageState('count', { like: 0, nope: 0, list: 0 });
+  const [loading, setLoading] = useState(() => deck.length === 0);
   const fetching = useRef(false);
-  const seen = useRef(new Set<number>());
+  const [seenSet] = usePageState('seen', () => new Set<number>());
+  const seen = useRef(seenSet);
 
   const refill = useCallback(async () => {
     if (fetching.current) return;
@@ -24,9 +26,9 @@ export function SwipePage() {
     setDeck((d) => [...d, ...more.filter((g) => !seen.current.has(g.id) && !d.some((x) => x.id === g.id))]);
     setLoading(false);
   }, []);
-  useEffect(() => {
+  useLoadEffect(() => {
     refill();
-  }, [refill]);
+  }, [refill], 'deck');
 
   const decide = useCallback(
     (g: GameCard, v: Verdict) => {

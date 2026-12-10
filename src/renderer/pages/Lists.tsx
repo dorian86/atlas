@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Sparkles, Layers, Fingerprint } from 'lucide-react';
 import { api } from '../lib/api';
-import { navigate, useStore } from '../lib/store';
+import { navigate, useStore, usePageState, useLoadEffect } from '../lib/store';
 import { GameGrid, PageHead, Empty } from '../components/ui';
 import type { GameCard } from '../../shared/types';
 
 function usePaged(fetcher: (offset: number) => Promise<{ total: number; items: GameCard[] } & Record<string, any>>, deps: unknown[]) {
-  const [items, setItems] = useState<GameCard[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [extra, setExtra] = useState<Record<string, any>>({});
+  // jeux déjà chargés : retrouvés tels quels (et à la même hauteur) en revenant d'une fiche
+  const [items, setItems] = usePageState<GameCard[]>('items', []);
+  const [total, setTotal] = usePageState('total', 0);
+  // en chargement dès l'arrivée, sauf si les jeux sont retrouvés
+  const [loading, setLoading] = useState(() => items.length === 0);
+  const [extra, setExtra] = usePageState<Record<string, any>>('extra', {});
   const req = useRef(0);
   const load = useCallback(async (offset: number) => {
     const r = ++req.current;
@@ -22,7 +24,7 @@ function usePaged(fetcher: (offset: number) => Promise<{ total: number; items: G
     setLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
-  useEffect(() => {
+  useLoadEffect(() => {
     setItems([]);
     load(0);
   }, [load]);
@@ -33,7 +35,7 @@ export function ForYouPage() {
   const v = useStore((s) => s.catalogVersion);
   const u = useStore((s) => s.userVersion);
   // on ne recalcule pas à chaque clic : seulement en arrivant sur la page ou si le catalogue change
-  const [userSnap] = useState(u);
+  const [userSnap] = usePageState('userSnap', u);
   const p = usePaged((o) => api.recommendations(36, o), [v, userSnap]);
   return (
     <div className="page">

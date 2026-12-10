@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { History as HistoryIcon, Trash2, ListChecks, BellRing, BadgePercent, Rocket, RefreshCw } from 'lucide-react';
 import { api, type AlertItem } from '../lib/api';
-import { navigate, openGame, useStore, store, toast } from '../lib/store';
+import { navigate, openGame, useStore, store, toast, usePageState } from '../lib/store';
 import { img, cx } from '../lib/util';
 import { GameGrid, PageHead, Empty, Loader } from '../components/ui';
 import type { GameCard, HistoryEntry } from '../../shared/types';
@@ -18,7 +18,8 @@ const TABS: { k: string; l: string; empty: string }[] = [
 ];
 
 export function MyListsPage({ params }: { params: Record<string, any> }) {
-  const [tab, setTab] = useState<string>(params.tab ?? 'liste');
+  // onglet retrouvé au retour ; la liste, elle, est relue (un jeu a pu y entrer ou en sortir depuis sa fiche)
+  const [tab, setTab] = usePageState<string>('tab', params.tab ?? 'liste');
   const userVersion = useStore((s) => s.userVersion);
   const [items, setItems] = useState<GameCard[]>([]);
   const [total, setTotal] = useState(0);

@@ -3,7 +3,7 @@ import { forceSimulation, forceLink, forceManyBody, forceCollide, forceCenter, t
 import { Orbit, ArrowRight, Crosshair, GitCompareArrows } from 'lucide-react';
 import { api } from '../lib/api';
 import { img, cx } from '../lib/util';
-import { navigate, openGame, setAmbient, store } from '../lib/store';
+import { navigate, openGame, setAmbient, store, usePageState, useLoadEffect } from '../lib/store';
 import { PageHead, Empty, Loader } from '../components/ui';
 import { GamePicker } from './Similar';
 import type { GraphNode, GameCard } from '../../shared/types';
@@ -12,19 +12,19 @@ type N = GraphNode & SimulationNodeDatum & { r: number; im?: HTMLImageElement };
 type L = SimulationLinkDatum<N> & { w: number; label?: string };
 
 export function ConstellationPage({ params }: { params: Record<string, any> }) {
-  const [center, setCenter] = useState<number | null>(params.id ?? null);
+  // jeu au centre et chemin parcouru : retrouvés en revenant d'une fiche
+  const [center, setCenter] = usePageState<number | null>('center', params.id ?? null);
   const [data, setData] = useState<{ nodes: N[]; links: L[] } | null>(null);
   const [hover, setHover] = useState<{ n: N; x: number; y: number } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [trail, setTrail] = useState<{ id: number; name: string }[]>([]);
+  const [trail, setTrail] = usePageState<{ id: number; name: string }[]>('trail', []);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const view = useRef({ x: 0, y: 0, k: 1 });
 
-  useEffect(() => {
+  useLoadEffect(() => {
     if (params.id && params.id !== center) setCenter(params.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.id]);
+  }, [params.id], 'center');
 
   useEffect(() => {
     if (center == null) return;

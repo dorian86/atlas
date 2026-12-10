@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, RotateCcw, SlidersHorizontal, Wand2 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useStore } from '../lib/store';
+import { useStore, usePageState, useLoadEffect } from '../lib/store';
 import { cx, debounce } from '../lib/util';
 import { GameGrid, Empty, PageHead, Toggle } from '../components/ui';
 import { CONCEPTS } from '../../shared/concepts';
@@ -66,8 +66,11 @@ const POPULARITY: { l: string; min?: number; max?: number }[] = [
   { l: 'Incontournables', min: 50000 },
 ];
 
-function Group({ title, children, open: initOpen = false, count }: { title: string; children: ReactNode; open?: boolean; count?: number }) {
-  const [open, setOpen] = useState(initOpen);
+function Group({ title, children, open: initOpen = false, count, transient = false }: { title: string; children: ReactNode; open?: boolean; count?: number; transient?: boolean }) {
+  // groupes ouverts ou fermés : retrouvés au retour (sauf pendant une recherche de tag, où tout s'ouvre)
+  const [kept, setKept] = usePageState(`group:${title}`, initOpen);
+  const [local, setLocal] = useState(initOpen);
+  const [open, setOpen] = transient ? [local, setLocal] : [kept, setKept];
   return (
     <div className={cx('fgroup', open && 'open')}>
       <button onClick={() => setOpen(!open)}>
@@ -85,16 +88,17 @@ function Group({ title, children, open: initOpen = false, count }: { title: stri
 export function ExplorePage({ params }: { params: Record<string, any> }) {
   const catalogVersion = useStore((s) => s.catalogVersion);
   const [facets, setFacets] = useState<FacetGroup[]>([]);
-  const [f, setF] = useState<SearchFilters>(() => params.filters ?? {});
-  const [text, setText] = useState<string>(params.text ?? '');
-  const [liveText, setLiveText] = useState<string>(params.text ?? '');
-  const [sort, setSort] = useState<SortKey>(params.sort ?? 'pertinence');
-  const [items, setItems] = useState<GameCard[]>([]);
-  const [total, setTotal] = useState(0);
+  // filtres, tags, tri et résultats : retrouvés tels quels en revenant d'une fiche
+  const [f, setF] = usePageState<SearchFilters>('filters', () => params.filters ?? {});
+  const [text, setText] = usePageState<string>('text', params.text ?? '');
+  const [liveText, setLiveText] = usePageState<string>('liveText', params.text ?? '');
+  const [sort, setSort] = usePageState<SortKey>('sort', params.sort ?? 'pertinence');
+  const [items, setItems] = usePageState<GameCard[]>('items', []);
+  const [total, setTotal] = usePageState('total', 0);
   const [loading, setLoading] = useState(false);
-  const [dur, setDur] = useState(0);
-  const [pop, setPop] = useState(0);
-  const [tagQuery, setTagQuery] = useState('');
+  const [dur, setDur] = usePageState('dur', 0);
+  const [pop, setPop] = usePageState('pop', 0);
+  const [tagQuery, setTagQuery] = usePageState('tagQuery', '');
   const reqId = useRef(0);
 
   useEffect(() => {
@@ -125,7 +129,7 @@ export function ExplorePage({ params }: { params: Record<string, any> }) {
     },
     [filters, sort, text],
   );
-  useEffect(() => {
+  useLoadEffect(() => {
     setItems([]);
     run(0);
   }, [run, catalogVersion]);
@@ -313,7 +317,7 @@ export function ExplorePage({ params }: { params: Record<string, any> }) {
             if (!tags.length) return null;
             const n = g.tags.filter((t) => tagState(t.id) !== 0).length;
             return (
-              <Group key={g.dim + (tq ? ':q' : '')} title={g.label} count={n} open={!!tq || ['genre', 'ambiance'].includes(g.dim)}>
+              <Group key={g.dim + (tq ? ':q' : '')} title={g.label} count={n} open={!!tq || ['genre', 'ambiance'].includes(g.dim)} transient={!!tq}>
                 <div className="tagpick">
                   {tags.slice(0, tq ? 60 : 90).map((t) => {
                     const s = tagState(t.id);

@@ -1,5 +1,5 @@
 // Petit état global (navigation, réglages, synchro, toasts) sans dépendance.
-import { useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { Settings, SyncStatus, UserGameState, UpdateStatus } from '../../shared/types';
 
 type Listener = () => void;
@@ -24,6 +24,8 @@ export interface Route {
   page: string;
   params?: Record<string, any>;
   scroll?: number; // position de défilement mémorisée (retour arrière)
+  /** choix faits sur la page (jeux, filtres, résultats chargés…), retrouvés par « retour » et « suivant » (usePageState) */
+  state?: Record<string, any>;
 }
 
 interface AppState {
@@ -103,6 +105,57 @@ export function restoreScroll(el: HTMLElement | null) {
   requestAnimationFrame(tick);
 }
 export const openGame = (id: number) => navigate('jeu', { id });
+
+/*
+ * Mémoire des pages. Chaque étape de l'historique porte un petit sac d'état (route.state), partagé par référence
+ * entre la route affichée et sa copie dans la pile « retour ». Une page qui range ses choix avec usePageState
+ * les retrouve tels quels quand on y revient ; une nouvelle visite (menu, lien) repart d'une page vierge.
+ */
+type Bag = Record<string, any>;
+/** Le sac de la page affichée au moment où elle apparaît (une page en train de partir garde le sien). */
+function usePageBag(): { bag: Bag; restored: boolean } {
+  return useState(() => {
+    const r = store.get().route;
+    const bag = (r.state ??= {});
+    return { bag, restored: Object.keys(bag).length > 0 };
+  })[0];
+}
+/** Comme useState, mais la valeur est retrouvée quand on revient sur la page par « retour » ou « suivant ». */
+export function usePageState<T>(key: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
+  const { bag } = usePageBag();
+  const [v, setV] = useState<T>(() => (key in bag ? bag[key] : typeof initial === 'function' ? (initial as () => T)() : initial));
+  const set = useCallback<Dispatch<SetStateAction<T>>>(
+    (x) =>
+      setV((prev) => {
+        const next = typeof x === 'function' ? (x as (p: T) => T)(prev) : x;
+        bag[key] = next;
+        return next;
+      }),
+    [bag, key],
+  );
+  return [v, set];
+}
+/** Vrai si la page vient d'être retrouvée avec ses choix : elle peut alors éviter de tout recharger. */
+export function usePageRestored(): boolean {
+  return usePageBag().restored;
+}
+/**
+ * Effet de chargement qui ne se déclenche pas au retour sur une page retrouvée dont les résultats (rangés sous
+ * `resultKey` avec usePageState) sont déjà là ; il se déclenche normalement ensuite, dès qu'une dépendance change.
+ * Si la page avait été quittée avant la fin du chargement (résultats vides), elle recharge comme d'habitude.
+ */
+export function useLoadEffect(effect: () => void | (() => void), deps: unknown[], resultKey = 'items') {
+  const { bag, restored } = usePageBag();
+  const first = useRef(true);
+  useEffect(() => {
+    const kept = bag[resultKey];
+    const skip = first.current && restored && kept != null && (!Array.isArray(kept) || kept.length > 0);
+    first.current = false;
+    if (skip) return;
+    return effect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
 
 let toastId = 0;
 export function toast(text: string, tone: 'ok' | 'warn' | 'info' = 'ok') {
