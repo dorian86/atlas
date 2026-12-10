@@ -1,9 +1,11 @@
 // Worker du moteur de découverte : garde l'index en mémoire et répond aux
 // requêtes du processus principal.
+import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { openCatalog } from '../db/catalog';
 import { openUserDb } from '../db/userdb';
 import { Engine } from './engine';
+import { CatalogIndex } from './index';
 import { embed, unloadEmbedder } from './embedder';
 import { CONCEPTS } from '../../shared/concepts';
 import { DIMENSIONS, dimensionOf, type DimensionKey } from '../../shared/taxonomy';
@@ -56,8 +58,38 @@ function gameCore(id: number) {
   return { card, allTags, concepts, dims, enriched: !!x.enriched[i], playtime: x.playtime[i] };
 }
 
+/** Copie de l'index sur disque, à côté du catalogue (voir CatalogIndex.saveSnapshot). */
+const SNAPSHOT_FILE = path.join(path.dirname(catalogPath), 'index-moteur.bin');
+let saveTimer: NodeJS.Timeout | null = null;
+/** Après une construction depuis SQLite, l'index est copié sur disque une fois l'accueil préparé. */
+function saveSnapshotSoon() {
+  if (saveTimer) clearTimeout(saveTimer);
+  const idx = engine.idx;
+  const hide = engine.hideAdult;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    if (engine.idx !== idx) return;
+    try {
+      idx.saveSnapshot(SNAPSHOT_FILE, hide);
+    } catch (e) {
+      console.error('[moteur] copie de l’index non écrite :', e instanceof Error ? e.message : e);
+    }
+  }, 6000);
+}
+/**
+ * from 'disk' : relit la copie de l'index si elle existe (démarrage, réveil, fin d'une reconstruction en arrière-plan),
+ * sinon construit depuis le catalogue. from 'db' (par défaut) : construit depuis le catalogue.
+ */
+function load(p?: { from?: 'disk' | 'db' }) {
+  const t0 = Date.now();
+  const snap = p?.from === 'disk' ? CatalogIndex.fromSnapshot(SNAPSHOT_FILE, engine.hideAdult) : null;
+  engine.load(snap ?? undefined);
+  if (!snap) saveSnapshotSoon();
+  return { ms: Date.now() - t0, n: engine.idx.n, emb: engine.idx.embCount, source: snap ? 'disk' : 'db' };
+}
+
 const handlers: Record<string, (p: any) => unknown> = {
-  load: () => ({ ms: engine.load(), n: engine.idx.n, emb: engine.idx.embCount }),
+  load,
   stats: () => ({ n: engine.idx.n, emb: engine.idx.embCount, loadedAt: engine.idx.loadedAt }),
   reloadUser: () => engine.loadUser(),
   reloadEmbeddings: () => {
@@ -84,7 +116,7 @@ const handlers: Record<string, (p: any) => unknown> = {
   },
   setHideAdult: (v: boolean) => {
     engine.hideAdult = v;
-    return engine.load();
+    return load();
   },
   search: (p) => engine.search(p),
   explore: (p) => engine.explore(p),

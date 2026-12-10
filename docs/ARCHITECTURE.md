@@ -5,6 +5,7 @@
 ```
 Electron (processus principal, src/main/main.ts)
 ├── engineWorker  (src/main/engine)   index en mémoire + moteur de recommandation, appelé par RPC
+├── indexWorker   (src/main/engine)   reconstruit l'index et sa copie sur disque, puis s'arrête
 ├── syncWorker    (src/main/sync)     synchronisation des sources, fusion, embeddings, lecture des avis
 ├── protocole limg://                  cache disque des images (liste blanche d'hôtes)
 └── fenêtre React (src/renderer)       interface, via le pont « lanterne.call » du preload (nom interne hérité)
@@ -42,6 +43,8 @@ Ordre d'un cycle : tags Steam → catalogue Steam (complet ou incrémental) → 
 - **Diversité** : pénalité de série (`sameSeries`), plafond par studio et par racine de titre.
 
 La recherche en langage naturel (`lexicon.ts`) reconnaît ambiances, émotions, mécaniques, durées, prix, références à d'autres jeux (« comme Zelda »), négations (« sans combat »), puis complète par la similarité sémantique de la requête.
+
+**Démarrage rapide (copie de l'index)** : construire l'index depuis SQLite prend 4 à 6 s. Atlas en garde donc une copie binaire, `index-moteur.bin` (≈ 180 Mo), dans le dossier de données (`saveSnapshot` / `fromSnapshot` dans `index.ts`). Au lancement et au réveil, le moteur relit cette copie en ≈ 0,5 s ; les tableaux typés pointent directement dans le fichier lu. La copie date de la session précédente : 20 s plus tard, puis après chaque synchronisation, `indexWorker.ts` reconstruit l'index depuis le catalogue **sur un fil à part** et réécrit la copie, que le moteur relit ensuite. Le moteur reste donc disponible pendant les reconstructions (avant, il se figeait plusieurs secondes à chaque synchronisation). Si la copie manque, est illisible ou correspond à un autre réglage « contenu adulte », le moteur reconstruit depuis le catalogue, comme avant. **Si l'on ajoute un champ à `CatalogIndex` ou que l'on change son calcul, il faut l'ajouter à `SNAP_ARRAYS` (ou aux méta-données) et augmenter `SNAP_VERSION`.** Les chiffres de la barre latérale (nombre de jeux…) sont eux aussi gardés d'une session à l'autre (`counts_cache` dans `meta`) : « Connexion au catalogue… » ne dure plus le temps d'un comptage complet. Enfin, le module de mise à jour (`electron-updater`, lourd) n'est chargé que 5 s après l'ouverture.
 
 **Performance** : les réponses du moteur sont mises en cache (LRU de 80 entrées, vidé à chaque rechargement du catalogue ou des données utilisateur) et les pages d'accueil sont pré-calculées en arrière-plan quand l'utilisateur ne sollicite pas le moteur. Les fiches de jeu sont préchargées au survol des cartes. Le calcul des embeddings ralentit (lots de 8, pauses) tant que la fenêtre est utilisée, et reprend à pleine vitesse quand l'utilisateur est inactif.
 

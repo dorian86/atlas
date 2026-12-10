@@ -17,6 +17,7 @@ const configs = [
   { ...common, entryPoints: { main: 'src/main/main.ts' }, outdir: 'out/main' },
   { ...common, entryPoints: { syncWorker: 'src/main/sync/syncWorker.ts' }, outdir: 'out/main' },
   { ...common, entryPoints: { engineWorker: 'src/main/engine/engineWorker.ts' }, outdir: 'out/main' },
+  { ...common, entryPoints: { indexWorker: 'src/main/engine/indexWorker.ts' }, outdir: 'out/main' },
   { ...common, entryPoints: { preload: 'src/preload/preload.ts' }, outdir: 'out/preload' },
 ];
 

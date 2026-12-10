@@ -98,7 +98,7 @@ function startEngine() {
       startEngine();
       const hw = getSettings().hardware;
       if (hw) call('setHardware', hw).catch(() => undefined);
-      call('load').then(() => send('catalog:changed'));
+      loadEngineIndex().then(() => send('catalog:changed'));
     }
   });
 }
@@ -127,7 +127,7 @@ function wakeEngine(): Promise<void> {
     startEngine();
     const hw = getSettings().hardware;
     if (hw) await rawCall('setHardware', hw).catch(() => undefined);
-    await rawCall('load');
+    await loadEngineIndex(true);
   })().finally(() => (engineWaking = null));
   return engineWaking;
 }
@@ -144,16 +144,53 @@ async function rawCall<T = any>(method: string, params?: unknown): Promise<T> {
   });
 }
 
+/**
+ * Reconstruit l'index du moteur sur un fil à part (indexWorker), qui l'écrit sur disque ; le moteur relit ensuite
+ * cette copie en une fraction de seconde. Le moteur répond donc normalement pendant toute la reconstruction.
+ */
+let rebuilding: Promise<void> | null = null;
+let rebuildAgain = false;
+function rebuildIndex(): Promise<void> {
+  if (rebuilding) {
+    rebuildAgain = true;
+    return rebuilding;
+  }
+  rebuilding = (async () => {
+    do {
+      rebuildAgain = false;
+      const built = await new Promise<boolean>((resolve) => {
+        const w = new Worker(path.join(__dirname, 'indexWorker.js'), {
+          workerData: { catalogPath: DATA.catalog, snapshotPath: path.join(DATA.root, 'index-moteur.bin'), hideAdult: getSettings().hideAdult },
+        });
+        w.once('message', (m: any) => {
+          if (m?.done) console.log(`[moteur] index reconstruit en arrière-plan : ${m.n} jeux en ${m.ms} ms (${Math.round(m.bytes / 1048576)} Mo)`);
+          resolve(!!m?.done);
+        });
+        w.once('error', (e) => {
+          console.error('[moteur] reconstruction de l’index :', e);
+          resolve(false);
+        });
+        w.once('exit', () => resolve(false));
+      });
+      if (engineSleeping) return; // le réveil relira la copie
+      // copie écrite : relue aussitôt ; sinon, l'ancienne méthode (construction dans le moteur)
+      await call('load', { from: built ? 'disk' : 'db' });
+    } while (rebuildAgain);
+  })().finally(() => (rebuilding = null));
+  return rebuilding;
+}
+
 let sync: Worker;
 let syncStatus: SyncStatus | null = null;
-let reloadTimer: NodeJS.Timeout | null = null;
-function scheduleReload(kind: 'full' | 'emb' | 'concepts') {
-  if (reloadTimer) clearTimeout(reloadTimer);
-  reloadTimer = setTimeout(async () => {
-    reloadTimer = null;
+// un minuteur par sorte de rechargement : une mise à jour des embeddings n'annule plus une reconstruction prévue
+const reloadTimers = new Map<string, NodeJS.Timeout>();
+function scheduleReload(kind: 'full' | 'emb' | 'concepts', delay?: number) {
+  clearTimeout(reloadTimers.get(kind));
+  reloadTimers.set(kind, setTimeout(async () => {
+    reloadTimers.delete(kind);
     if (engineSleeping) return; // rechargé en entier au réveil
     try {
-      if (kind === 'full') await call('load');
+      if (kind === 'full') await rebuildIndex();
       else if (kind === 'emb') await call('reloadEmbeddings');
       else await call('reloadConcepts');
       // seuls les vrais changements de catalogue rafraîchissent la page affichée ; les progrès de
@@ -162,7 +199,15 @@ function scheduleReload(kind: 'full' | 'emb' | 'concepts') {
     } catch (e) {
       console.error(e);
     }
-  }, kind === 'full' ? 1500 : 4000);
+  }, delay ?? (kind === 'full' ? 1500 : 4000)));
+}
+
+/** Charge l'index du moteur depuis sa copie sur disque, puis programme une reconstruction qui la remet à jour. */
+async function loadEngineIndex(raw = false) {
+  const r = await (raw ? rawCall : call)('load', { from: 'disk' });
+  // la copie date de la dernière session : les changements du catalogue depuis arrivent un peu plus tard
+  if (r.source === 'disk') scheduleReload('full', 20_000);
+  return r;
 }
 function startSync() {
   sync = new Worker(path.join(__dirname, 'syncWorker.js'), { workerData: { catalogPath: DATA.catalog, modelsDir: DATA.models } });
@@ -845,8 +890,8 @@ app.whenReady().then(async () => {
       .catch((e) => console.error('[matériel]', e));
   }, knownHw ? 15_000 : 2000);
   if (!startHidden)
-    call('load').then((r) => {
-      console.log(`[moteur] index chargé : ${r.n} jeux en ${r.ms} ms (${r.emb} vecteurs)`);
+    loadEngineIndex().then((r) => {
+      console.log(`[moteur] index chargé (${r.source === 'disk' ? 'copie sur disque' : 'catalogue'}) : ${r.n} jeux en ${r.ms} ms (${r.emb} vecteurs)`);
       send('catalog:changed', { kind: 'full' });
     });
   scheduleEnrichQueue(startHidden ? 120_000 : 20_000);

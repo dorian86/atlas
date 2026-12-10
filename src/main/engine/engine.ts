@@ -72,8 +72,14 @@ export class Engine {
 
   constructor(public db: Database.Database, public userDb: Database.Database) {}
 
-  load() {
-    const ms = this.idx.load(this.db, this.hideAdult);
+  /** Remplace l'index : celui fourni (relu sur disque), sinon un index neuf construit depuis le catalogue. */
+  load(ready?: CatalogIndex) {
+    const t0 = Date.now();
+    // toujours un objet neuf : recharger dans l'ancien cumulait les comptes de tags et gardait d'anciennes positions
+    const idx = ready ?? new CatalogIndex();
+    if (!ready) idx.load(this.db, this.hideAdult);
+    this.idx = idx;
+    const ms = Date.now() - t0;
     this.loadReqs();
     this.collectionsCache.clear();
     this.embStats = null;

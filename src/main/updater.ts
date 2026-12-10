@@ -1,7 +1,7 @@
 // Mises à jour automatiques : Atlas consulte les versions publiées sur GitHub (dépôt public, sans clé),
 // télécharge la nouvelle version en arrière-plan puis l'installe au redémarrage ou à la fermeture.
 import { app } from 'electron';
-import { NsisUpdater, type AppUpdater } from 'electron-updater';
+import type { AppUpdater } from 'electron-updater';
 import type { UpdateStatus } from '../shared/types';
 
 let status: UpdateStatus = { state: app.isPackaged ? 'idle' : 'dev', current: app.getVersion() };
@@ -22,6 +22,12 @@ export function updateStatus(): UpdateStatus {
 export function initUpdater(cacheDir: string, notify: (s: UpdateStatus) => void) {
   onChange = notify;
   if (!app.isPackaged) return; // pas de mise à jour pour l'instance de développement
+  // module lourd (des dizaines de fichiers) : chargé une fois la fenêtre ouverte, pas pendant le démarrage
+  setTimeout(() => start(cacheDir), 5000);
+}
+
+function start(cacheDir: string) {
+  const { NsisUpdater } = require('electron-updater') as typeof import('electron-updater');
   autoUpdater = new NsisUpdater();
   // les versions téléchargées vont dans le dossier de données d'Atlas, pas dans %LOCALAPPDATA% (disque système) ;
   // passer un autre « AppAdapter » au constructeur priverait le module de son client HTTP
@@ -35,12 +41,12 @@ export function initUpdater(cacheDir: string, notify: (s: UpdateStatus) => void)
   autoUpdater.on('download-progress', (p) => set({ state: 'downloading', percent: Math.round(p.percent) }));
   autoUpdater.on('update-downloaded', (i) => set({ state: 'ready', version: i.version, percent: 100, notes: notesOf(i.releaseNotes) }));
   autoUpdater.on('error', (e) => set({ state: 'error', error: friendly(e), checkedAt: Date.now() }));
-  setTimeout(() => checkForUpdate(), 45_000);
+  setTimeout(() => checkForUpdate(), 40_000);
   setInterval(() => checkForUpdate(), 3 * 3600_000).unref();
 }
 
 export function checkForUpdate(): UpdateStatus {
-  if (!app.isPackaged || status.state === 'ready' || status.state === 'downloading' || checking) return status;
+  if (!app.isPackaged || !autoUpdater || status.state === 'ready' || status.state === 'downloading' || checking) return status;
   checking = autoUpdater
     .checkForUpdates()
     .catch((e) => set({ state: 'error', error: friendly(e), checkedAt: Date.now() }))

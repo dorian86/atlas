@@ -67,6 +67,12 @@ function refreshCounts() {
   status.counts.profileQueue = profileQueue.length;
   const s = db.prepare(`SELECT SUM(sources&1>0) steam, SUM(sources&2>0) gog, SUM(gamepass>0) gamepass, SUM(sources&16>0) itch, SUM(sources&32>0) wikidata, SUM(epic_slug IS NOT NULL) epic FROM games`).get() as any;
   status.counts.sources = s;
+  // gardés pour le prochain démarrage : l'interface les affiche avant le premier comptage
+  try {
+    setMeta(db, 'counts_cache', JSON.stringify(status.counts));
+  } catch {
+    /* catalogue occupé : ce sera pour la prochaine fois */
+  }
 }
 function logError(where: string, e: unknown) {
   const msg = `${where} : ${e instanceof Error ? e.message : String(e)}`;
@@ -862,6 +868,17 @@ parentPort?.on('message', (m: any) => {
   } else if (m.type === 'stopEnrichment') stopEnrichment = true;
 });
 
+// derniers chiffres connus tout de suite (le comptage complet parcourt toute la table : jusqu'à plusieurs secondes à froid)
+try {
+  const known = JSON.parse(getMeta(db, 'counts_cache') ?? 'null');
+  if (known?.games) {
+    status.counts = { ...status.counts, ...known };
+    status.embeddingsReady = status.counts.embedded > 0;
+    post('status', { status });
+  }
+} catch {
+  /* ignore */
+}
 refreshCounts();
 status.embeddingsReady = status.counts.embedded > 0;
 post('status', { status });

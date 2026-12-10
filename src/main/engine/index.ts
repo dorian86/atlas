@@ -1,5 +1,6 @@
 // Index en mémoire du catalogue : structures compactes (tableaux typés) pour
 // filtrer, classer et comparer ~200 000 jeux en quelques millisecondes.
+import fs from 'node:fs';
 import type Database from 'better-sqlite3';
 import { parseTags } from '../db/catalog';
 import { DIMENSIONS, dimensionOf, T, type DimensionKey } from '../../shared/taxonomy';
@@ -13,6 +14,16 @@ export const CONCEPT_INDEX = new Map(CONCEPT_IDS.map((c, i) => [c, i]));
 export const ST = { steam: 1, gog: 2, gamepass: 4, epic: 8, itch: 16, msstore: 32, ubisoft: 64, bnet: 128, humble: 256 } as const;
 // bits de modes
 export const MODE = { solo: 1, coop: 2, multi: 4, local: 8 } as const;
+
+/** Copie de l'index sur disque : à changer dès que la structure de l'index ou son calcul change. */
+const SNAP_MAGIC = 'ATLASIDX';
+const SNAP_VERSION = 1;
+const SNAP_ARRAYS = [
+  'ids', 'year', 'releaseTs', 'upcoming', 'revCount', 'revPct', 'price', 'discount', 'free', 'adult', 'controller', 'deck', 'stores',
+  'modes', 'langMask', 'langAudio', 'playtime', 'indie', 'franchise', 'dev', 'quality', 'confidence', 'popularity', 'hasDesc',
+  'tagOff', 'tagId', 'tagW', 'tagVecW', 'tagNorm', 'concepts', 'enriched', 'emb', 'embScale', 'hasEmb',
+] as const;
+const TYPED: Record<string, any> = { Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array };
 
 export class CatalogIndex {
   n = 0;
@@ -392,6 +403,134 @@ export class CatalogIndex {
     const sc = this.embScale[i];
     for (let d = 0; d < EMB_DIM; d++) v[d] = this.emb[off + d] * sc;
     return v;
+  }
+
+  /* ------------------------------------------------ copie sur disque -- */
+  // Construire l'index depuis SQLite prend plusieurs secondes (lecture de ~200 000 fiches). Au démarrage,
+  // Atlas relit plutôt une copie binaire de l'index déjà construit : les tableaux typés pointent directement
+  // dans le fichier lu, sans conversion. La copie est refaite en arrière-plan après chaque synchronisation.
+
+  /** Écrit l'index dans `file` (fichier temporaire puis renommage : jamais de copie à moitié écrite). */
+  saveSnapshot(file: string, hideAdult: boolean) {
+    const arrays: [string, ArrayBufferView][] = SNAP_ARRAYS.map((k) => [k, (this as any)[k] as ArrayBufferView]).filter(([, a]) => !!a) as [string, ArrayBufferView][];
+    // listes inversées : concaténées (tag, début, identifiants, poids)
+    const tags = [...this.postings.keys()];
+    const postOff = new Int32Array(tags.length + 1);
+    let total = 0;
+    tags.forEach((t, k) => {
+      postOff[k] = total;
+      total += this.postings.get(t)!.length;
+    });
+    postOff[tags.length] = total;
+    const postIds = new Int32Array(total);
+    const postW = new Float32Array(total);
+    tags.forEach((t, k) => {
+      postIds.set(this.postings.get(t)!, postOff[k]);
+      postW.set(this.postingW.get(t)!, postOff[k]);
+    });
+    arrays.push(['postTags', Int32Array.from(tags)], ['postOff', postOff], ['postIds', postIds], ['postW', postW]);
+    const meta = Buffer.from(
+      JSON.stringify({
+        names: this.names, norms: this.norms, franchiseNames: this.franchiseNames, devNames: this.devNames,
+        tagCount: [...this.tagCount], idf: [...this.idf], tagNames: [...this.tagNames], tagNamesEn: [...this.tagNamesEn],
+      }),
+    );
+    const align = (x: number) => (x + 7) & ~7;
+    const sections: Record<string, [string, number, number]> = {};
+    let off = 0;
+    for (const [k, a] of arrays) {
+      sections[k] = [a.constructor.name, off, a.byteLength];
+      off = align(off + a.byteLength);
+    }
+    const header = Buffer.from(
+      JSON.stringify({ v: SNAP_VERSION, hideAdult, n: this.n, embCount: this.embCount, loadedAt: this.loadedAt, metaLen: meta.length, sections }),
+    );
+    const start = align(16 + header.length);
+    const dataStart = align(start + meta.length);
+    const out = Buffer.alloc(dataStart + off);
+    out.write(SNAP_MAGIC, 0, 'latin1');
+    out.writeUInt32LE(header.length, 8);
+    header.copy(out, 16);
+    meta.copy(out, start);
+    for (const [k, a] of arrays) Buffer.from(a.buffer, a.byteOffset, a.byteLength).copy(out, dataStart + sections[k][1]);
+    const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, out);
+    // Windows refuse parfois de remplacer un fichier qu'un autre fil vient d'ouvrir : on réessaie
+    for (let tries = 0; ; tries++) {
+      try {
+        fs.renameSync(tmp, file);
+        return out.length;
+      } catch (e) {
+        if (tries >= 5) {
+          fs.rmSync(tmp, { force: true });
+          throw e;
+        }
+        const until = Date.now() + 200;
+        while (Date.now() < until) {
+          /* attente courte */
+        }
+      }
+    }
+  }
+
+  /** Relit une copie écrite par saveSnapshot ; null si elle manque, date d'une autre version ou ne correspond pas aux réglages. */
+  static fromSnapshot(file: string, hideAdult: boolean): CatalogIndex | null {
+    let buf: Buffer;
+    try {
+      buf = fs.readFileSync(file);
+    } catch {
+      return null;
+    }
+    try {
+      if (buf.length < 16 || buf.toString('latin1', 0, 8) !== SNAP_MAGIC) return null;
+      const hLen = buf.readUInt32LE(8);
+      const h = JSON.parse(buf.toString('utf8', 16, 16 + hLen));
+      if (h.v !== SNAP_VERSION || h.hideAdult !== hideAdult || !(h.n > 0)) return null;
+      const align = (x: number) => (x + 7) & ~7;
+      const start = align(16 + hLen);
+      const meta = JSON.parse(buf.toString('utf8', start, start + h.metaLen));
+      const dataStart = align(start + h.metaLen);
+      // un gros fichier lu d'un bloc a son propre ArrayBuffer ; par sécurité on recopie s'il est décalé
+      const base = (buf.byteOffset + dataStart) % 8 === 0 ? buf : Buffer.from(buf);
+      const view = (k: string) => {
+        const s = h.sections[k] as [string, number, number] | undefined;
+        if (!s) return null;
+        const Ctor = TYPED[s[0]];
+        if (!Ctor) throw new Error(`type inconnu ${s[0]}`);
+        return new Ctor(base.buffer, base.byteOffset + dataStart + s[1], s[2] / Ctor.BYTES_PER_ELEMENT);
+      };
+      const x = new CatalogIndex();
+      for (const k of SNAP_ARRAYS) {
+        const a = view(k);
+        if (a) (x as any)[k] = a;
+        else if (k !== 'emb') throw new Error(`section manquante ${k}`);
+      }
+      x.n = h.n;
+      x.embCount = h.embCount;
+      x.loadedAt = h.loadedAt;
+      x.names = meta.names;
+      x.norms = meta.norms;
+      x.franchiseNames = meta.franchiseNames;
+      x.devNames = meta.devNames;
+      x.tagCount = new Map(meta.tagCount);
+      x.idf = new Map(meta.idf);
+      x.tagNames = new Map(meta.tagNames);
+      x.tagNamesEn = new Map(meta.tagNamesEn);
+      for (let i = 0; i < x.n; i++) x.pos.set(x.ids[i], i);
+      const postTags = view('postTags') as Int32Array;
+      const postOff = view('postOff') as Int32Array;
+      const postIds = view('postIds') as Int32Array;
+      const postW = view('postW') as Float32Array;
+      for (let k = 0; k < postTags.length; k++) {
+        x.postings.set(postTags[k], postIds.subarray(postOff[k], postOff[k + 1]));
+        x.postingW.set(postTags[k], postW.subarray(postOff[k], postOff[k + 1]));
+      }
+      if (x.ids.length !== x.n || x.tagOff.length !== x.n + 1) return null;
+      return x;
+    } catch (e) {
+      console.error('[moteur] copie de l’index illisible :', e instanceof Error ? e.message : e);
+      return null;
+    }
   }
 
   dimOf(tag: number): DimensionKey {
