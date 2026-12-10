@@ -1,7 +1,7 @@
 {
   "name": "atlas",
   "productName": "Atlas",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Atlas — le moteur de découverte de jeux vidéo PC",
   "main": "out/main/main.js",
   "private": true,
